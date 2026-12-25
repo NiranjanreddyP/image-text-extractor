@@ -9,15 +9,3 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m py_compile app.py
-
-  # Optional: push to a Hugging Face Space on every commit to main.
-  # Add repo secret HF_TOKEN and set HF_SPACE (e.g. username/image-text-extractor).
-  deploy-hf:
-    needs: check
-    if: github.ref == 'refs/heads/main' && vars.HF_SPACE != ''
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - run: git push --force https://user:${{ secrets.HF_TOKEN }}@huggingface.co/spaces/${{ vars.HF_SPACE }} HEAD:main

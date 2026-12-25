@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Image Text Extractor</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f4f6fb; color: #1f2937; }
+    header { background: #1e3a8a; color: #fff; padding: 20px; text-align: center; }
+    header h1 { margin: 0 0 4px; font-size: 1.6rem; }
+    header p { margin: 0; opacity: .85; }
+    main { max-width: 1000px; margin: 24px auto; padding: 0 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+    .card { background: #fff; border-radius: 12px; padding: 18px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    h2 { margin-top: 0; font-size: 1.1rem; }
+    #drop { border: 2px dashed #93a3c8; border-radius: 10px; padding: 24px; text-align: center; cursor: pointer; transition: background .2s; }
+    #drop.over { background: #eef2ff; }
+    #preview { max-width: 100%; max-height: 320px; margin-top: 12px; display: none; border-radius: 8px; }
+    label, select, button { font-size: .95rem; }
+    .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+    select { padding: 6px; border-radius: 6px; border: 1px solid #cbd5e1; }
+    button { padding: 8px 16px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }
+    button:disabled { background: #94a3b8; cursor: not-allowed; }
+    button.secondary { background: #475569; }
+    progress { width: 100%; height: 14px; margin-top: 12px; }
+    #status { font-size: .9rem; color: #475569; margin-top: 6px; min-height: 1.2em; }
+    textarea { width: 100%; min-height: 360px; padding: 10px; border-radius: 8px; border: 1px solid #cbd5e1; font-family: ui-monospace, Menlo, monospace; font-size: .9rem; resize: vertical; }
+    footer { text-align: center; font-size: .8rem; color: #64748b; padding: 16px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Image Text Extractor</h1>
+    <p>Upload an image and get its text. Your image stays in your browser and is never uploaded to a server.</p>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>1. Choose an image</h2>
+      <div id="drop">
+        <strong>Click to choose</strong> or drag and drop an image here<br />
+        <small>PNG, JPG, WEBP, BMP. You can also paste with Ctrl/Cmd + V.</small>
+        <input type="file" id="file" accept="image/*" hidden />
+      </div>
+      <img id="preview" alt="Selected image preview" />
+      <div class="row">
+        <label for="lang">Language:</label>
+        <select id="lang">
+          <option value="eng">English</option>
+          <option value="hin">Hindi</option>
+          <option value="tel">Telugu</option>
+          <option value="tam">Tamil</option>
+          <option value="kan">Kannada</option>
+          <option value="eng+hin">English + Hindi</option>
+          <option value="fra">French</option>
+          <option value="deu">German</option>
+          <option value="spa">Spanish</option>
+        </select>
+        <button id="run" disabled>Extract text</button>
+      </div>
+      <progress id="progress" value="0" max="1"></progress>
+      <div id="status">Choose an image to start.</div>
+    </section>
+
+    <section class="card">
+      <h2>2. Extracted text</h2>
+      <textarea id="output" placeholder="The text from your image will appear here." readonly></textarea>
+      <div class="row">
+        <button id="copy" class="secondary" disabled>Copy</button>
+        <button id="download" class="secondary" disabled>Download .txt</button>
+      </div>
+    </section>
+  </main>
+
+  <footer>Runs entirely in the browser with <a href="https://github.com/naptha/tesseract.js">Tesseract.js</a> (open source).</footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const drop = $('drop'), fileInput = $('file'), preview = $('preview');
+    const runBtn = $('run'), output = $('output'), statusEl = $('status'), progress = $('progress');
+    let currentFile = null;
+    let worker = null, workerLang = null;
+
+    function setFile(file) {
+      if (!file || !file.type.startsWith('image/')) {
+        statusEl.textContent = 'Please choose an image file.';
+        return;
+      }
+      currentFile = file;
+      preview.src = URL.createObjectURL(file);
+      preview.style.display = 'block';
+      runBtn.disabled = false;
+      statusEl.textContent = `Selected: ${file.name || 'pasted image'}`;
+      progress.value = 0;
+    }
+
+    drop.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => setFile(fileInput.files[0]));
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', (e) => {
+      e.preventDefault(); drop.classList.remove('over');
+      setFile(e.dataTransfer.files[0]);
+    });
+    document.addEventListener('paste', (e) => {
+      const item = [...e.clipboardData.items].find((i) => i.type.startsWith('image/'));
+      if (item) setFile(item.getAsFile());
+    });
+
+    async function getWorker(lang) {
+      if (worker && workerLang === lang) return worker;
+      if (worker) await worker.terminate();
+      worker = await Tesseract.createWorker(lang, 1, {
+        logger: (m) => {
+          if (typeof m.progress === 'number') progress.value = m.progress;
+          statusEl.textContent = `${m.status}${m.progress ? ` (${Math.round(m.progress * 100)}%)` : ''}`;
+        },
+      });
+      workerLang = lang;
+      return worker;
+    }
+
+    runBtn.addEventListener('click', async () => {
+      if (!currentFile) return;
+      runBtn.disabled = true;
+      output.value = '';
+      try {
+        statusEl.textContent = 'Loading OCR model (first time can take a few seconds)...';
+        const w = await getWorker($('lang').value);
+        const { data } = await w.recognize(currentFile);
+        const text = data.text.trim();
+        output.value = text || '(no text found)';
+        statusEl.textContent = text ? `Done. Average confidence: ${Math.round(data.confidence)}%` : 'Done. No text was found.';
+        $('copy').disabled = $('download').disabled = !text;
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = 'Error: ' + (err.message || err);
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+
+    $('copy').addEventListener('click', async () => {
+      await navigator.clipboard.writeText(output.value);
+      statusEl.textContent = 'Copied to clipboard.';
+    });
+
+    $('download').addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([output.value], { type: 'text/plain' }));
+      a.download = 'extracted-text.txt';
+      a.click();
+    });
+  </script>
+</body>
+</html>

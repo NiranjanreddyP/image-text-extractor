@@ -1,33 +1,19 @@
----
-title: Image Text Extractor
-emoji: 🖼️
-sdk: gradio
-sdk_version: 6.34.0
-app_file: app.py
-pinned: false
----
-
 # Image Text Extractor
 
-Upload an image and get the text in it. Text extraction uses EasyOCR, an open-source OCR library. It finds text regions with a CNN detector (CRAFT) and reads them with a CNN + LSTM recognizer (CRNN).
+Upload an image and get the text in it.
 
-## Run locally
+## Web app (GitHub Pages)
+**Live site:** https://niranjanreddyp.github.io/image-text-extractor/
+
+`index.html` is a static page that runs OCR inside the user's browser with [Tesseract.js](https://github.com/naptha/tesseract.js), an open-source OCR engine compiled to WebAssembly. Images are never uploaded to a server. GitHub Pages serves the page from the `main` branch, so every push to `main` updates the site.
+
+Supported languages in the dropdown: English, Hindi, Telugu, Tamil, Kannada, French, German, Spanish. The language model downloads from a CDN the first time it is used.
+
+## Python version (optional, runs on your own machine)
+`app.py` is a Gradio app that uses EasyOCR (CNN text detector + CNN/LSTM recognizer). GitHub Pages can't run Python, so this version is for local use or a Docker host.
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python app.py        # http://localhost:7860
 ```
-The first run downloads EasyOCR's models (about 100 MB) from GitHub.
-
-## Deploy
-GitHub Pages only hosts static files, so it cannot run a Python model. Keep the code on GitHub and host the app elsewhere:
-
-**Hugging Face Spaces (free)**
-1. Create a Space at huggingface.co/new-space, SDK = Gradio.
-2. Push this repo to GitHub.
-3. In the GitHub repo, add secret `HF_TOKEN` (a write token) and variable `HF_SPACE` (`username/space-name`). `.github/workflows/ci.yml` then deploys on every push to `main`.
-
-**Docker (Render, Fly.io, Cloud Run, etc.)**
-```bash
-docker build -t ocr-app . && docker run -p 7860:7860 ocr-app
-```
+Docker: `docker build -t ocr-app . && docker run -p 7860:7860 ocr-app`
