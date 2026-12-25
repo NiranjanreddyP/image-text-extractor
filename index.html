@@ -10,29 +10,26 @@
     header { background: #1e3a8a; color: #fff; padding: 20px; text-align: center; }
     header h1 { margin: 0 0 4px; font-size: 1.6rem; }
     header p { margin: 0; opacity: .85; }
-    main { max-width: 1000px; margin: 24px auto; padding: 0 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    main { max-width: 1100px; margin: 24px auto; padding: 0 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
     @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
     .card { background: #fff; border-radius: 12px; padding: 18px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
     h2 { margin-top: 0; font-size: 1.1rem; }
     #drop { border: 2px dashed #93a3c8; border-radius: 10px; padding: 24px; text-align: center; cursor: pointer; transition: background .2s; }
     #drop.over { background: #eef2ff; }
-    #preview { max-width: 100%; max-height: 320px; margin-top: 12px; display: none; border-radius: 8px; }
-    label, select, button { font-size: .95rem; }
-    .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
-    select { padding: 6px; border-radius: 6px; border: 1px solid #cbd5e1; }
-    button { padding: 8px 16px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }
+    #canvas { max-width: 100%; margin-top: 12px; display: none; border-radius: 8px; }
+    button { font-size: .95rem; padding: 8px 16px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }
     button:disabled { background: #94a3b8; cursor: not-allowed; }
     button.secondary { background: #475569; }
-    progress { width: 100%; height: 14px; margin-top: 12px; }
-    #status { font-size: .9rem; color: #475569; margin-top: 6px; min-height: 1.2em; }
-    textarea { width: 100%; min-height: 360px; padding: 10px; border-radius: 8px; border: 1px solid #cbd5e1; font-family: ui-monospace, Menlo, monospace; font-size: .9rem; resize: vertical; }
+    .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+    #status { font-size: .9rem; color: #475569; margin-top: 10px; min-height: 1.2em; }
+    textarea { width: 100%; min-height: 360px; padding: 10px; border-radius: 8px; border: 1px solid #cbd5e1; font-family: ui-monospace, Menlo, monospace; font-size: .95rem; resize: vertical; }
     footer { text-align: center; font-size: .8rem; color: #64748b; padding: 16px; }
   </style>
 </head>
 <body>
   <header>
     <h1>Image Text Extractor</h1>
-    <p>Upload an image and get its text. Your image stays in your browser and is never uploaded to a server.</p>
+    <p>Upload a photo, screenshot or document and get its text. Your image stays in your browser and is never uploaded.</p>
   </header>
 
   <main>
@@ -43,23 +40,10 @@
         <small>PNG, JPG, WEBP, BMP. You can also paste with Ctrl/Cmd + V.</small>
         <input type="file" id="file" accept="image/*" hidden />
       </div>
-      <img id="preview" alt="Selected image preview" />
+      <canvas id="canvas"></canvas>
       <div class="row">
-        <label for="lang">Language:</label>
-        <select id="lang">
-          <option value="eng">English</option>
-          <option value="hin">Hindi</option>
-          <option value="tel">Telugu</option>
-          <option value="tam">Tamil</option>
-          <option value="kan">Kannada</option>
-          <option value="eng+hin">English + Hindi</option>
-          <option value="fra">French</option>
-          <option value="deu">German</option>
-          <option value="spa">Spanish</option>
-        </select>
         <button id="run" disabled>Extract text</button>
       </div>
-      <progress id="progress" value="0" max="1"></progress>
       <div id="status">Choose an image to start.</div>
     </section>
 
@@ -73,27 +57,52 @@
     </section>
   </main>
 
-  <footer>Runs entirely in the browser with <a href="https://github.com/naptha/tesseract.js">Tesseract.js</a> (open source).</footer>
+  <footer>
+    Text is found and read by PaddleOCR PP-OCRv5 CNN models (text detector + recognizer), running in your browser with ONNX Runtime Web.
+    Supports English, Chinese and Japanese text.
+  </footer>
 
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script>
+  <script type="module">
+    import { PaddleOCR } from './vendor/paddleocr.bundle.mjs';
+
     const $ = (id) => document.getElementById(id);
-    const drop = $('drop'), fileInput = $('file'), preview = $('preview');
-    const runBtn = $('run'), output = $('output'), statusEl = $('status'), progress = $('progress');
-    let currentFile = null;
-    let worker = null, workerLang = null;
+    const drop = $('drop'), fileInput = $('file'), canvas = $('canvas'), ctx = canvas.getContext('2d');
+    const runBtn = $('run'), output = $('output'), statusEl = $('status');
+    let currentImage = null; // ImageBitmap
+    let ocrPromise = null;
 
-    function setFile(file) {
+    const nextPaint = () => new Promise((r) => setTimeout(r, 30));
+
+    function getOcr() {
+      if (!ocrPromise) {
+        ocrPromise = PaddleOCR.create({
+          textDetectionModelName: 'PP-OCRv5_mobile_det',
+          textDetectionModelAsset: { url: './models/PP-OCRv5_mobile_det_onnx_infer.tar' },
+          textRecognitionModelName: 'PP-OCRv5_mobile_rec',
+          textRecognitionModelAsset: { url: './models/PP-OCRv5_mobile_rec_onnx_infer.tar' },
+          ortOptions: {
+            backend: 'wasm',
+            wasmPaths: new URL('./vendor/ort/', location.href).href,
+            numThreads: 1,
+          },
+        }).catch((e) => { ocrPromise = null; throw e; });
+      }
+      return ocrPromise;
+    }
+
+    async function setFile(file) {
       if (!file || !file.type.startsWith('image/')) {
         statusEl.textContent = 'Please choose an image file.';
         return;
       }
-      currentFile = file;
-      preview.src = URL.createObjectURL(file);
-      preview.style.display = 'block';
+      currentImage = await createImageBitmap(file);
+      canvas.width = currentImage.width;
+      canvas.height = currentImage.height;
+      ctx.drawImage(currentImage, 0, 0);
+      canvas.style.display = 'block';
       runBtn.disabled = false;
-      statusEl.textContent = `Selected: ${file.name || 'pasted image'}`;
-      progress.value = 0;
+      output.value = '';
+      statusEl.textContent = `Selected: ${file.name || 'pasted image'} (${currentImage.width}×${currentImage.height})`;
     }
 
     drop.addEventListener('click', () => fileInput.click());
@@ -109,30 +118,53 @@
       if (item) setFile(item.getAsFile());
     });
 
-    async function getWorker(lang) {
-      if (worker && workerLang === lang) return worker;
-      if (worker) await worker.terminate();
-      worker = await Tesseract.createWorker(lang, 1, {
-        logger: (m) => {
-          if (typeof m.progress === 'number') progress.value = m.progress;
-          statusEl.textContent = `${m.status}${m.progress ? ` (${Math.round(m.progress * 100)}%)` : ''}`;
-        },
-      });
-      workerLang = lang;
-      return worker;
+    function drawBoxes(items) {
+      ctx.drawImage(currentImage, 0, 0);
+      ctx.lineWidth = Math.max(2, Math.round(canvas.width / 400));
+      ctx.strokeStyle = '#22c55e';
+      for (const { poly } of items) {
+        ctx.beginPath();
+        poly.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+
+    // Group detected boxes into lines (top-to-bottom, then left-to-right).
+    function toText(items) {
+      const boxes = items.map((it) => {
+        const ys = it.poly.map((p) => p[1]), xs = it.poly.map((p) => p[0]);
+        const top = Math.min(...ys), bottom = Math.max(...ys);
+        return { text: it.text, x: Math.min(...xs), cy: (top + bottom) / 2, h: bottom - top };
+      }).sort((a, b) => a.cy - b.cy);
+      const lines = [];
+      for (const b of boxes) {
+        const line = lines.find((l) => Math.abs(l.cy - b.cy) < Math.min(l.h, b.h) / 2);
+        if (line) line.items.push(b); else lines.push({ cy: b.cy, h: b.h, items: [b] });
+      }
+      return lines.map((l) => l.items.sort((a, b) => a.x - b.x).map((b) => b.text).join(' ')).join('\n');
     }
 
     runBtn.addEventListener('click', async () => {
-      if (!currentFile) return;
+      if (!currentImage) return;
       runBtn.disabled = true;
       output.value = '';
       try {
-        statusEl.textContent = 'Loading OCR model (first time can take a few seconds)...';
-        const w = await getWorker($('lang').value);
-        const { data } = await w.recognize(currentFile);
-        const text = data.text.trim();
+        statusEl.textContent = 'Loading OCR models (about 20 MB, only the first time)...';
+        await nextPaint();
+        const ocr = await getOcr();
+        statusEl.textContent = 'Finding and reading text...';
+        await nextPaint();
+        // predict() takes ownership of the bitmap, so pass a copy and keep the original for drawing.
+        const [result] = await ocr.predict(await createImageBitmap(currentImage));
+        // Drop low-confidence reads (e.g. logos or patterns mistaken for characters).
+        const items = result.items.filter((it) => it.text.trim() && it.score >= 0.5);
+        drawBoxes(items);
+        const text = toText(items);
         output.value = text || '(no text found)';
-        statusEl.textContent = text ? `Done. Average confidence: ${Math.round(data.confidence)}%` : 'Done. No text was found.';
+        statusEl.textContent = text
+          ? `Done in ${(result.metrics.totalMs / 1000).toFixed(1)} s. Found ${items.length} text region(s).`
+          : 'Done. No text was found.';
         $('copy').disabled = $('download').disabled = !text;
       } catch (err) {
         console.error(err);
