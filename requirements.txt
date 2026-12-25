@@ -1,0 +1,5 @@
+torch>=2.2
+gradio>=6.0
+easyocr>=1.7.1
+pillow
+numpy
